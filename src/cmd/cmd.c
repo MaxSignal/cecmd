@@ -145,9 +145,11 @@
 #include <reactos/buildno.h>
 #include <reactos/version.h>
 
+#ifndef UNDER_CE
 typedef NTSTATUS (WINAPI *NtQueryInformationProcessProc)(HANDLE, PROCESSINFOCLASS,
                                                           PVOID, ULONG, PULONG);
 typedef NTSTATUS (WINAPI *NtReadVirtualMemoryProc)(HANDLE, PVOID, PVOID, SIZE_T, PSIZE_T);
+#endif
 
 BOOL bExit = FALSE;       /* Indicates EXIT was typed */
 BOOL bCanExit = TRUE;     /* Indicates if this shell is exitable */
@@ -167,8 +169,10 @@ HANDLE CMD_ModuleHandle;
 BOOL bTitleSet = FALSE; /* Indicates whether the console title has been changed and needs to be restored later */
 TCHAR szCurTitle[MAX_PATH];
 
+#ifndef UNDER_CE
 static NtQueryInformationProcessProc NtQueryInformationProcessPtr = NULL;
 static NtReadVirtualMemoryProc       NtReadVirtualMemoryPtr = NULL;
+#endif
 
 /*
  * Default output file stream translation mode is UTF8, but CMD switches
@@ -218,6 +222,7 @@ ConvertULargeInteger(ULONGLONG num, LPTSTR des, UINT len, BOOL bPutSeparator)
     return n;
 }
 
+#ifndef UNDER_CE
 /*
  * Is a process a console process?
  */
@@ -252,6 +257,7 @@ static BOOL IsConsoleProcess(HANDLE Process)
 
     return IMAGE_SUBSYSTEM_WINDOWS_CUI == ProcessPeb.ImageSubsystem;
 }
+#endif /* UNDER_CE */
 
 
 
@@ -263,6 +269,26 @@ static BOOL IsConsoleProcess(HANDLE Process)
 
 typedef BOOL (WINAPI *MYEX)(LPSHELLEXECUTEINFO lpExecInfo);
 
+#ifdef UNDER_CE
+/* Windows CE: ShellExecuteEx is in coredll. */
+HANDLE RunFile(DWORD flags, LPTSTR filename, LPTSTR params,
+               LPTSTR directory, INT show)
+{
+    SHELLEXECUTEINFO sei;
+
+    memset(&sei, 0, sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = flags & SEE_MASK_NOCLOSEPROCESS;
+    sei.lpFile = filename;
+    sei.lpParameters = params;
+    sei.lpDirectory = directory;
+    sei.nShow = show;
+    if (!ShellExecuteEx(&sei))
+        return NULL;
+    SetLastError(ERROR_SUCCESS);
+    return sei.hProcess ? sei.hProcess : INVALID_HANDLE_VALUE;
+}
+#else
 HANDLE RunFile(DWORD flags, LPTSTR filename, LPTSTR params,
                LPTSTR directory, INT show)
 {
@@ -301,6 +327,7 @@ HANDLE RunFile(DWORD flags, LPTSTR filename, LPTSTR params,
     SetLastError(err);
     return err ? NULL : sei.hProcess;
 }
+#endif /* UNDER_CE */
 
 
 static VOID
@@ -404,8 +431,43 @@ Execute(LPTSTR Full, LPTSTR First, LPTSTR Rest, PARSED_COMMAND *Cmd)
     StripQuotes(First);
     if (!SearchForExecutable(First, szFullName))
     {
-        error_bad_command(first);
-        return 1;
+#ifdef UNDER_CE
+        /* Windows CE paths often contain spaces ("\Storage Card\..."):
+         * like CreateProcess on desktop Windows, also try the name
+         * extended up to each of the following spaces. */
+        TCHAR szCandidate[MAX_PATH], szRemainder[CMDLINE_LENGTH];
+        SIZE_T nCand = _tcslen(First), k = 0;
+        BOOL bFound = FALSE;
+
+        if (nCand < ARRAYSIZE(szCandidate) && !_tcschr(First, _T('"')))
+        {
+            _tcscpy(szCandidate, First);
+            while (rest[k] && !bFound && nCand < ARRAYSIZE(szCandidate) - 1)
+            {
+                do
+                    szCandidate[nCand++] = rest[k++];
+                while (rest[k] && rest[k] != _T(' ') && nCand < ARRAYSIZE(szCandidate) - 1);
+                szCandidate[nCand] = _T('\0');
+                if (rest[k] == _T('"'))
+                    break;
+                bFound = SearchForExecutable(szCandidate, szFullName);
+            }
+        }
+        if (bFound)
+        {
+            _tcscpy(szRemainder, rest + k);
+            _tcscpy(Full, szCandidate);
+            rest = Full + nCand + 1;
+            _tcscpy(rest, szRemainder);
+            first = First = Full;
+            FirstEnd = Full + nCand;
+        }
+        else
+#endif
+        {
+            error_bad_command(first);
+            return 1;
+        }
     }
 
     /* Set the new console title */
@@ -424,6 +486,44 @@ Execute(LPTSTR Full, LPTSTR First, LPTSTR Rest, PARSED_COMMAND *Cmd)
         TRACE ("[BATCH: %s %s]\n", debugstr_aw(szFullName), debugstr_aw(rest));
         dwExitCode = Batch(szFullName, first, rest, Cmd);
     }
+#ifdef UNDER_CE
+    else
+    {
+        /* exec the program (wince/exec.c) */
+        DWORD dwCode = 0;
+        INT started;
+
+        *FirstEnd = _T('\0');
+        while (*rest == _T(' '))
+            rest++;
+        TRACE ("[EXEC: %s %s]\n", debugstr_aw(szFullName), debugstr_aw(rest));
+
+        EnterCriticalSection(&ChildProcessRunningLock);
+        started = cecmd_exec(szFullName, rest, bc != NULL || fSingleCommand != 0, &dwCode);
+        LeaveCriticalSection(&ChildProcessRunningLock);
+        if (started > 0)
+        {
+            dwExitCode = dwCode;
+            nErrorLevel = (INT)dwCode;
+        }
+        else if (started < 0)
+        {
+            HANDLE hProcess = NULL;
+            if (GetLastError() == ERROR_BAD_EXE_FORMAT)
+            {
+                /* See if we can run this with ShellExecute() ie myfile.txt */
+                hProcess = RunFile(SEE_MASK_NOCLOSEPROCESS, szFullName, rest, NULL, SW_SHOWNORMAL);
+                if (hProcess && hProcess != INVALID_HANDLE_VALUE)
+                    CloseHandle(hProcess);
+            }
+            if (!hProcess)
+            {
+                error_bad_command(first);
+                dwExitCode = 1;
+            }
+        }
+    }
+#else
     else
     {
         /* exec the program */
@@ -512,6 +612,7 @@ Execute(LPTSTR Full, LPTSTR First, LPTSTR Rest, PARSED_COMMAND *Cmd)
         SetConsoleMode(ConStreamGetOSHandle(StdOut),
                        ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT);
     }
+#endif /* UNDER_CE */
 
     /* Update the local code page cache */
     {
@@ -650,6 +751,7 @@ INT ParseCommandLine(LPTSTR cmd)
     return Ret;
 }
 
+#ifndef UNDER_CE
 /* Execute a command without waiting for it to finish. If it's an internal
  * command or batch file, we must create a new cmd.exe process to handle it.
  * TODO: For now, this just always creates a cmd.exe process.
@@ -777,6 +879,78 @@ failed:
 
     return nErrorLevel;
 }
+#else /* UNDER_CE */
+/* Windows CE has no pipes, and programs cannot share handles: the
+ * commands of a pipeline are run one after another, each one writing
+ * into a temporary file that the next one reads as standard input. */
+static INT
+ExecutePipeline(PARSED_COMMAND *Cmd)
+{
+#ifdef FEATURE_REDIRECTION
+    HANDLE hOldConIn = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE hOldConOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE hInput = NULL, hOutput;
+    TCHAR szTempDir[MAX_PATH], szInputFile[MAX_PATH], szOutputFile[MAX_PATH];
+
+    szInputFile[0] = _T('\0');
+    if (!GetTempPath(ARRAYSIZE(szTempDir), szTempDir))
+        _tcscpy(szTempDir, _T("\\Temp\\"));
+    CreateDirectory(szTempDir, NULL);
+
+    do
+    {
+        if (!GetTempFileName(szTempDir, _T("cmd"), 0, szOutputFile))
+        {
+            error_no_pipe();
+            break;
+        }
+        hOutput = CreateFile(szOutputFile, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hOutput == INVALID_HANDLE_VALUE)
+        {
+            DeleteFile(szOutputFile);
+            error_no_pipe();
+            break;
+        }
+        SetHandle(1, hOutput);
+        ExecuteCommand(Cmd->Subcommands);
+        SetHandle(1, hOldConOut);
+        CloseHandle(hOutput);
+
+        if (hInput)
+        {
+            SetHandle(0, hOldConIn);
+            CloseHandle(hInput);
+            DeleteFile(szInputFile);
+        }
+        hInput = CreateFile(szOutputFile, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+        _tcscpy(szInputFile, szOutputFile);
+        if (hInput == INVALID_HANDLE_VALUE)
+        {
+            hInput = NULL;
+            error_no_pipe();
+            break;
+        }
+        SetHandle(0, hInput);
+
+        Cmd = Cmd->Subcommands->Next;
+    } while (Cmd->Type == C_PIPE);
+
+    if (hInput)
+        ExecuteCommand(Cmd);
+
+    SetHandle(0, hOldConIn);
+    SetHandle(1, hOldConOut);
+    if (hInput)
+        CloseHandle(hInput);
+    if (szInputFile[0])
+        DeleteFile(szInputFile);
+#endif
+
+    return nErrorLevel;
+}
+#endif /* UNDER_CE */
 
 INT
 ExecuteCommand(
@@ -2145,12 +2319,16 @@ Initialize(VOID)
     /* Some people like to run ReactOS cmd.exe on Win98, it helps in the
      * build process. So don't link implicitly against ntdll.dll, load it
      * dynamically instead */
+#ifndef UNDER_CE
     NtDllModule = GetModuleHandle(TEXT("ntdll.dll"));
     if (NtDllModule != NULL)
     {
         NtQueryInformationProcessPtr = (NtQueryInformationProcessProc)GetProcAddress(NtDllModule, "NtQueryInformationProcess");
         NtReadVirtualMemoryPtr = (NtReadVirtualMemoryProc)GetProcAddress(NtDllModule, "NtReadVirtualMemory");
     }
+#else
+    (void)NtDllModule;
+#endif
 
     /* Load the registry settings */
     LoadRegistrySettings(HKEY_LOCAL_MACHINE);
@@ -2320,9 +2498,13 @@ Initialize(VOID)
         if (HasInfoLine())
             ConOutChar('\n');
 
+#ifdef UNDER_CE
+        ConOutPrintf(_T("%s\n"), _T(CECMD_BANNER));
+#else
         ConOutResPrintf(STRING_REACTOS_VERSION,
                         _T(KERNEL_VERSION_STR),
                         _T(KERNEL_VERSION_BUILD_STR));
+#endif
         ConOutResPrintf(STRING_CMD_COPYRIGHT, _T(COPYRIGHT_YEAR));
     }
 

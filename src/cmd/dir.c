@@ -606,6 +606,12 @@ PrintDirectoryHeader(LPCTSTR szPath, LPDIRSWITCHFLAGS lpFlags)
     if (lpFlags->bBareFormat)
         return TRUE;
 
+#ifdef UNDER_CE
+    /* No drive letters, volume labels or serial numbers. */
+    (void)szMsg; (void)szFullDir; (void)szRootName; (void)szVolName; (void)dwSerialNr;
+    return TRUE;
+#endif
+
     szFullDir = szPath;
 
     /* Get the media ID of the drive */

@@ -35,7 +35,9 @@
 #define FEATURE_REDIRECTION
 
 /* Define to enable dynamic switching of TRACE output in console */
+#ifndef UNDER_CE
 #define FEATURE_DYNAMIC_TRACE
+#endif
 
 /* Define one of these to select the used locale. */
 /*  (date and time formats etc.) used in DATE, TIME, */
@@ -53,7 +55,9 @@
 #define INCLUDE_CMD_CLS
 #define INCLUDE_CMD_COLOR
 #define INCLUDE_CMD_COPY
+#ifndef UNDER_CE /* not supported by Windows CE */
 #define INCLUDE_CMD_CTTY
+#endif
 #define INCLUDE_CMD_DATE
 #define INCLUDE_CMD_DEL
 #define INCLUDE_CMD_DELAY
@@ -61,7 +65,9 @@
 #define INCLUDE_CMD_FREE
 #define INCLUDE_CMD_MEMORY
 #define INCLUDE_CMD_MKDIR
+#ifndef UNDER_CE /* not supported by Windows CE */
 #define INCLUDE_CMD_MKLINK
+#endif
 #define INCLUDE_CMD_MOVE
 #ifdef NT4_INTERNAL_COMMANDS
 #define INCLUDE_CMD_MSGBOX
@@ -82,7 +88,9 @@
 #define INCLUDE_CMD_PAUSE
 #define INCLUDE_CMD_BEEP
 #define INCLUDE_CMD_VERIFY
+#ifndef UNDER_CE /* not supported by Windows CE */
 #define INCLUDE_CMD_VOL
+#endif
 #ifdef NT4_INTERNAL_COMMANDS
 #define INCLUDE_CMD_WINDOW
 #endif

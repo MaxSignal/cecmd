@@ -135,7 +135,11 @@ INT cmd_ver (LPTSTR param)
         return 0;
     }
 
+#ifdef UNDER_CE
+    ConOutPrintf(_T("%s\n"), _T(CECMD_BANNER));
+#else
     ConOutResPrintf(STRING_CMD_SHELLINFO, _T(KERNEL_VERSION_STR), _T(KERNEL_VERSION_BUILD_STR));
+#endif
     ConOutChar(_T('\n'));
     ConOutResPuts(STRING_VERSION_RUNNING_ON);
     PrintOSVersion();

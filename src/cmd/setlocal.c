@@ -16,6 +16,9 @@ typedef struct _SETLOCAL
     struct _SETLOCAL *Prev;
     LPTSTR Environment;
     INT CurDrive;
+#ifdef UNDER_CE
+    TCHAR CurDir[MAX_PATH];     /* no drives, no "=C:" variables */
+#endif
     BOOL EnableExtensions;
     BOOL DelayedExpansion;
 } SETLOCAL, *PSETLOCAL;
@@ -76,6 +79,10 @@ INT cmd_setlocal(LPTSTR param)
      * contains the corresponding current directory.
      */
     Saved->CurDrive = _getdrive();
+#ifdef UNDER_CE
+    if (!GetCurrentDirectory(ARRAYSIZE(Saved->CurDir), Saved->CurDir))
+        Saved->CurDir[0] = _T('\0');
+#endif
 
     Saved->EnableExtensions = bEnableExtensions;
     Saved->DelayedExpansion = bDelayedExpansion;
@@ -156,6 +163,12 @@ INT cmd_endlocal(LPTSTR param)
         Name = Value;
     }
 
+#ifdef UNDER_CE
+    (void)drvEnvVar;
+    (void)szCurrent;
+    if (Saved->CurDir[0])
+        SetCurrentDirectory(Saved->CurDir);
+#else
     /* Restore the current drive and its current directory from the environment */
     drvEnvVar[1] = _T('A') + Saved->CurDrive - 1;
     if (!GetEnvironmentVariable(drvEnvVar, szCurrent, ARRAYSIZE(szCurrent)))
@@ -163,6 +176,7 @@ INT cmd_endlocal(LPTSTR param)
         _stprintf(szCurrent, _T("%C:\\"), _T('A') + Saved->CurDrive - 1);
     }
     _tchdir(szCurrent); // SetRootPath(NULL, szCurrent);
+#endif
 
     cmd_free(Saved->Environment);
     cmd_free(Saved);

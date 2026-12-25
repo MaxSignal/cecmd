@@ -14,8 +14,10 @@
  **/
 
 /* FIXME: Temporary HACK before we cleanly support UNICODE functions */
+#ifndef UNICODE /* predefined by mingw32ce gcc */
 #define UNICODE
 #define _UNICODE
+#endif
 
 #include <windef.h>
 #include <winbase.h>

@@ -221,9 +221,11 @@ BOOL SetRootPath(TCHAR *oldpath, TCHAR *InPath)
         goto Fail;
     }
 
+#ifndef UNDER_CE /* Windows CE has no drives */
     /* Keep the original drive in ordinary CD/CHDIR (without /D switch) */
     if (oldpath != NULL && _tcsncicmp(OutPath, oldpath, 2) != 0)
         SetCurrentDirectory(oldpath);
+#endif
 
     return TRUE;
 

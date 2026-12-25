@@ -83,6 +83,56 @@ cgetchar (VOID)
 /*
  * Takes a path in and returns it with the correct case of the letters
  */
+#ifdef UNDER_CE
+/* Windows CE: paths have no drive, they start with "\". */
+VOID GetPathCase(IN LPCTSTR Path, OUT LPTSTR OutPath)
+{
+    TCHAR Temp[MAX_PATH];
+    LPCTSTR p = Path, e;
+    SIZE_T n = 0, len;
+    WIN32_FIND_DATA FindFileData;
+    HANDLE hFind;
+
+    if (Path[0] != _T('\\') && Path[0] != _T('/'))
+    {
+        StringCchCopy(OutPath, MAX_PATH, Path);
+        return;
+    }
+    Temp[0] = 0;
+    while (*p)
+    {
+        while (*p == _T('\\') || *p == _T('/'))
+            p++;
+        if (!*p)
+            break;
+        for (e = p; *e && *e != _T('\\') && *e != _T('/'); e++)
+            ;
+        len = e - p;
+        if (n + len + 2 > _countof(Temp))
+            goto Fail;
+        Temp[n] = _T('\\');
+        memcpy(Temp + n + 1, p, len * sizeof(TCHAR));
+        Temp[n + 1 + len] = 0;
+        hFind = FindFirstFile(Temp, &FindFileData);
+        if (hFind == INVALID_HANDLE_VALUE)
+            goto Fail;
+        FindClose(hFind);
+        len = _tcslen(FindFileData.cFileName);
+        if (n + len + 2 > _countof(Temp))
+            goto Fail;
+        memcpy(Temp + n + 1, FindFileData.cFileName, (len + 1) * sizeof(TCHAR));
+        n += len + 1;
+        p = e;
+    }
+    if (n == 0)
+        StringCchCopy(Temp, _countof(Temp), _T("\\"));
+    StringCchCopy(OutPath, MAX_PATH, Temp);
+    return;
+
+Fail:
+    StringCchCopy(OutPath, MAX_PATH, Path);
+}
+#else
 VOID GetPathCase(IN LPCTSTR Path, OUT LPTSTR OutPath)
 {
     SIZE_T i;
@@ -138,6 +188,7 @@ VOID GetPathCase(IN LPCTSTR Path, OUT LPTSTR OutPath)
         pchTemp = TempPath + _tcslen(TempPath);
     }
 }
+#endif /* UNDER_CE */
 
 /*
  * Check if Ctrl-Break was pressed during the last calls
